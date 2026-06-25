@@ -1,0 +1,829 @@
+---
+title: "pet_silicone_comparison"
+format: 
+  html:
+    fig-width: 8
+    fig-height: 6
+    out-width: 80%
+    fig-align: left
+    fig-format: png
+    code-fold: true
+    code-summary: "Click to see the R Code"
+    fig-hold: true
+    results: hold
+knitr:
+  opts_chunk:
+    fig.path: "../results/figures/pet_silicone/"
+execute:
+  echo: TRUE
+  warning: false
+  message: false
+editor: visual
+editor_options: 
+  chunk_output_type: console
+---
+
+# Setup
+
+```{r}
+#| label: Loading Libraries
+#| code-fold: show
+#| echo: TRUE
+
+library(tidyverse)
+library(readxl)
+library(scales)
+library(patchwork)
+library(effsize)
+library(pwr)
+library(ggthemes)
+library(flextable)
+library(janitor)
+library(broom)
+library(ggview)
+library(qcc)
+library(tolerance)
+library(officer)
+library(psych)
+
+set_theme(theme_bw(base_size = 20,
+                   base_family = "sans",
+                   base_line_size = 0.75,
+                   base_rect_size = 1)+
+            theme(plot.margin = margin(t = 10, 
+                                       r = 10, 
+                                       b = 10, 
+                                       l = 10, 
+                                       unit = "pt"),
+                  plot.title = element_text(face = "bold",
+                                            hjust = 0.5,
+                                            size = rel(1)),
+                  axis.title = element_text(face = "bold"),
+                  axis.text = element_text(color = "black"),
+                  axis.ticks = element_line(size = 0.75,
+                                            color = "black"),
+                  axis.ticks.length = unit(2, "mm"),
+                  panel.border = element_rect(color = "black",
+                                              linewidth = 0.5),
+                  # axis.line = element_line(color = "black"),
+                  legend.position = "right",
+                  legend.background = element_rect(color = "black",
+                                                   linewidth = 0.5)))
+
+set_flextable_defaults(
+  font.size = 10,
+  theme_fun = theme_vanilla,
+  padding = 5,
+  text.align = "center",
+  table.layout = "autofit"
+)
+
+```
+
+# Data
+
+```{r}
+#| label: Power Hydration Data
+#| fig-cap: Power Hydration Data Table
+
+
+ph_data <- read_excel("../data/20250717 - Power Hydration data log.xlsx",
+                      sheet = "data",
+                      skip = 1,
+                      na = c(""))
+
+ph_data_filtered <- ph_data %>% 
+  clean_names() %>% 
+  filter(run == 10) %>% 
+  select(apa,
+         immediate_off_torque,
+         vent) %>% 
+  rename(removal_torque = immediate_off_torque)
+
+ph_data_filtered_display <- flextable(head(ph_data_filtered)) %>% 
+  set_caption(caption = "Power Hydration Filtered Data")
+
+ph_data_filtered_display
+```
+
+```{r}
+#| label: Comparion Experiment Data
+#| fig-cap: Comparison Experiment Data Table
+
+
+comparison_data <- read_excel("../data/Comparison Capping Experiment_V1.xlsx",
+                              sheet = 5,
+                              na = c(""))
+
+
+
+comparison_data_filtered <- comparison_data %>% 
+  clean_names() %>% 
+  rename(apa = calc_angle,
+         vent = sst_pvent) %>% 
+  filter(cap_type == "PET") %>% 
+  select(apa,
+         vent,
+         removal_torque)
+  
+comparison_data_filtered_table <- flextable(head(comparison_data_filtered))
+
+comparison_data_filtered_table
+  
+```
+
+```{r}
+#| label: Combined Data
+#| fig-cap: Combined Data Table
+
+
+combined_data <- bind_rows(
+  ph_data_filtered %>% mutate(Source = "Industry", .before = 1),
+  comparison_data_filtered %>% mutate(Source = "Lab", .before = 1)
+)
+
+combined_data_table <- flextable(head(combined_data))
+
+combined_data_table
+```
+
+# Plots
+
+## Histogram
+
+```{r}
+#| label: APA Histogram
+#| fig-cap: APA Histogram
+
+combined_data %>% 
+  group_by(Source) %>% 
+  mutate(mean_apa = mean(apa, na.rm = TRUE)) %>%
+  ungroup() %>% 
+  ggplot(aes(apa))+
+  geom_histogram(aes(fill = Source, y = after_stat(density)),
+                 binwidth = 5,
+                 na.rm = TRUE,
+                 alpha = 0.5,
+                 position = "identity",
+                 color = "black")+
+  geom_density(aes(color = Source),
+               adjust = 1.25,
+               linewidth = 1)+
+  # geom_vline(aes(xintercept = mean_apa, color = Source),
+  #          linetype = "dashed",
+  #          linewidth = 1.5)+
+  scale_x_continuous(breaks = seq(450, 600, 25))+
+  coord_cartesian(xlim = c(450, 600))+
+  scale_fill_colorblind()+
+  scale_color_colorblind()+
+  labs(x = "Application Angle [degree]",
+       y = "Probability Density",
+       fill = "Data Source",
+       color = "Data Source")+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.key.spacing.y = unit(3, "mm"),
+        legend.position = c(0.15, 0.85))+
+  guides(
+    fill = guide_legend(
+      override.aes = list(
+      alpha = 0.25,
+      linewidth = 0.75,
+      linejoin = "round"
+    )
+  )
+)
+
+```
+
+```{r}
+#| label: Removal Torque Histogram
+#| echo: false
+
+combined_data %>% 
+  drop_na(removal_torque) %>% 
+  group_by(Source) %>% 
+  mutate(mean_torque = mean(removal_torque, na.rm = TRUE)) %>%
+  ungroup() %>% 
+  ggplot(aes(removal_torque))+
+  geom_histogram(aes(fill = Source, y = after_stat(density)),
+                 binwidth = 0.5,
+                 alpha = 0.5,
+                 position = "identity",
+                 color = "black")+
+  geom_density(aes(color = Source),
+               adjust = 2,
+               linewidth = 1)+
+  # geom_vline(aes(xintercept = mean_torque, color = Source),
+  #            linetype = "dashed",
+  #            linewidth = 1.5)+
+  scale_x_continuous(breaks = seq(7, 17, 1))+
+  coord_cartesian(xlim = c(7, 17))+
+  scale_fill_colorblind()+
+  scale_color_colorblind()+
+  labs(x = "Removal Torque [in-lbs]",
+       y = "Probability Density",
+       fill = "Data Source",
+       color = "Data Source")+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.key.spacing.y = unit(3, "mm"),
+        legend.position = c(0.85, 0.85))+
+  guides(
+    fill = guide_legend(
+      override.aes = list(
+      alpha = 0.25,
+      linewidth = 0.75,
+      linejoin = "round"
+    )
+  )
+)
+
+```
+
+```{r}
+#| label: Vent Pressure Histogram
+
+combined_data %>% 
+  drop_na(vent) %>% 
+  group_by(Source) %>% 
+  mutate(mean_vent = mean(vent, na.rm = TRUE)) %>%
+  ungroup() %>% 
+  ggplot(aes(vent))+
+  geom_histogram(aes(fill = Source, y = after_stat(density)),
+                 binwidth = 5,
+                 alpha = 0.5,
+                 position = "identity",
+                 color = "black")+
+  geom_density(aes(color = Source),
+               adjust = 1,
+               linewidth = 1)+
+  # geom_vline(aes(xintercept = mean_vent, color = Source),
+  #            linetype = "dashed",
+  #            linewidth = 1.5)+
+  scale_x_continuous(breaks = seq(20, 100, 10))+
+  coord_cartesian(xlim = c(20, 100))+
+  scale_fill_colorblind()+
+  scale_color_colorblind()+
+  labs(x = "SST Vent Pressure [psi]",
+       y = "Probability Density",
+       fill = "Data Source",
+       color = "Data Source")+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.key.spacing.y = unit(3, "mm"),
+        legend.position = c(0.15, 0.85))+
+  guides(
+    fill = guide_legend(
+      override.aes = list(
+      alpha = 0.25,
+      linewidth = 0.75,
+      linejoin = "round"
+    )
+  )
+)
+
+```
+
+## Box Plot
+
+```{r}
+#| label: APA Boxplot
+
+combined_data %>% 
+  ggplot(aes(
+    x = Source,
+    y = apa)
+    )+
+  geom_boxplot(aes(fill = Source),
+               alpha = 0.5)+
+  scale_y_continuous(breaks = seq(400, 600, 25))+
+  coord_cartesian(ylim = c(400, 600))+
+  labs(x = NULL,
+       y = "Application Angle [degree]")+
+  scale_fill_colorblind()+
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+
+```
+
+```{r}
+#| label: Removal Torque Boxplot
+
+combined_data %>% 
+  drop_na(removal_torque) %>% 
+  ggplot(aes(
+    x = Source,
+    y = removal_torque)
+    )+
+  geom_boxplot(aes(fill = Source),
+               alpha = 0.5)+
+  scale_y_continuous(breaks = seq(7, 17, 1))+
+  coord_cartesian(ylim = c(7, 17))+
+  labs(x = NULL,
+       y = "Removal Torque [in-lbs]")+
+  scale_fill_colorblind()+
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+
+```
+
+```{r}
+#| label: Vent Pressure Boxplot
+
+combined_data %>% 
+  drop_na(vent) %>% 
+  ggplot(aes(
+    x = Source,
+    y = vent)
+    )+
+  geom_boxplot(aes(fill = Source),
+               alpha = 0.5)+
+  scale_y_continuous(breaks = seq(10, 100, 10))+
+  coord_cartesian(ylim = c(10, 100))+
+  labs(x = NULL,
+       y = "SST Vent Pressure [psi]")+
+  scale_fill_colorblind()+
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+
+```
+
+## Q-Q Plots
+
+-   slope = standard deviations
+
+-   The difference in slopes indicatess a difference in standard deviation between the two groups.
+
+-   slight negative skew for Industry
+
+```{r}
+#| label: APA Q-Q Plot
+
+combined_data %>% 
+  drop_na(apa) %>% 
+  ggplot(aes(color = Source, 
+             sample = apa))+
+  geom_qq(aes(fill = Source),
+          size = 4,
+          shape = 21,
+          alpha = 0.75,
+          color = "black")+
+  geom_qq_line()+
+  coord_cartesian(ylim = c(400, 600))+
+  scale_y_continuous(breaks = seq(400, 600, 25))+
+  labs(y = "Sample Quantiles",
+       x = "Theoretical Quantiles",
+       title = "Application Angle [degree]")+
+  scale_color_colorblind()+
+  scale_fill_colorblind()+
+  theme(legend.position = c(0.15, 0.85),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank())
+
+```
+
+-   Due to the slopes being different, a a welch's t test was utilized to compare means
+
+-   lab is showing signs of being over dispersed
+
+```{r}
+#| label: Removal Torque Q-Q Plot
+
+combined_data %>% 
+  drop_na(removal_torque) %>% 
+  ggplot(aes(color = Source, 
+             sample = removal_torque))+
+  geom_qq(aes(fill = Source),
+          size = 4,
+          shape = 21,
+          alpha = 0.75,
+          color = "black")+
+  geom_qq_line()+
+  coord_cartesian(ylim = c(0, 16))+
+  scale_y_continuous(breaks = seq(0, 16, 2))+
+  labs(y = "Sample Quantiles",
+       x = "Theoretical Quantiles",
+       title = "Removal Torque [in-lbs]")+
+  scale_color_colorblind()+
+  scale_fill_colorblind()+
+  theme(legend.position = c(0.15, 0.85),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank())
+
+```
+
+```{r}
+#| label: Vent Pressure Q-Q Plot
+
+combined_data %>% 
+  drop_na(vent) %>% 
+  ggplot(aes(color = Source, 
+             sample = vent))+
+  geom_qq(aes(fill = Source),
+          size = 4,
+          shape = 21,
+          alpha = 0.75,
+          color = "black")+
+  geom_qq_line()+
+  coord_cartesian(ylim = c(0, 120))+
+  scale_y_continuous(breaks = seq(0, 120, 20))+
+  labs(y = "Sample Quantiles",
+       x = "Theoretical Quantiles",
+       title = "SST Vent Pressure [psi]")+
+  scale_color_colorblind()+
+  scale_fill_colorblind()+
+  theme(legend.position = c(0.15, 0.85),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank())
+
+```
+
+# Normality Test (Shapiro-Wilk)
+
+## P-Value
+
+-   $p < 0.05$ (Significant): You **reject** the idea that the data is normal. Your data is "weird" enough that it’s unlikely to have come from a normal population.
+
+-   $p \geq 0.05$ (Not Significant): You **fail to reject** the null. The data is "normal enough" that any wobbles in your Q-Q plot are likely just random noise.
+
+## W Statistic
+
+Think of the **W statistic** as a "grade" for how well your data points fit that diagonal line on the Q-Q plot. It ranges from **0 to 1**.
+
+-   $W \approx 1.0$: Your points are hugging the line perfectly. This is an "A+" for normality.
+
+-   **Lower** $W$ (e.g., $0.80$ or $0.70$): Your points are curving or bowing away from the line. This is a "C" or "D" for normality.
+
+Generally, even if your $p$-value is slightly below $0.05$, a very high $W$ (like $0.97$ or $0.98$) tells you that the data is **mostly** normal, and the "failure" might just be due to a few small outliers.
+
+## Results
+
+-   Removal Torque for Lab is borderline a normal distribution. This is due to the lack of samples
+
+-   All Industry falls under non-normal distribution
+
+```{r}
+#| label: Shapiro-Wilk Test Results
+
+final_shapiro_df <- bind_rows(
+  combined_data %>% 
+    group_by(Source) %>% 
+    summarise(W_statistic = shapiro.test(apa)$statistic,
+              p_value = shapiro.test(apa)$p.value) %>% 
+    mutate(Metric = "Application Angle"),
+  
+  combined_data %>% 
+    group_by(Source) %>% 
+    summarise(W_statistic = shapiro.test(removal_torque)$statistic,
+              p_value = shapiro.test(removal_torque)$p.value) %>% 
+    mutate(Metric = "Removal Torque"),
+  
+  combined_data %>% 
+    group_by(Source) %>% 
+    summarise(W_statistic = shapiro.test(vent)$statistic,
+              p_value = shapiro.test(vent)$p.value) %>% 
+    mutate(Metric = "SST Vent Pressure")
+) %>% 
+  select(Metric, Source, W_statistic, p_value)
+
+final_shapiro_table <- final_shapiro_df %>% 
+  flextable() %>% 
+  set_header_labels(
+    Metric = "Measurement",
+    Source = "Test Group",
+    W_statistic = "W Statistic",
+    p_value = "p-value"
+  ) %>% 
+  colformat_double(j = "W_statistic", digits = 3) %>% 
+  colformat_double(j = "p_value", digits = 4) %>% 
+  color(i = ~ p_value < 0.05, j = ~ p_value, color = "red") %>% 
+  bold(i = ~ p_value < 0.05, j = ~ p_value) %>%
+  set_caption("Shapiro-Wilk Normality Test Results") %>% 
+  autofit()
+
+master_table <- read_docx()
+
+master_table <- master_table %>% 
+  body_add_flextable(value = final_shapiro_table)
+
+print(master_table, target = "../results/tables/pet_silicone/master_table.docx")
+```
+
+# T-Test
+
+-   For Application and removal, there is statistical significance in difference
+
+    -   May tie into future work
+
+    -   **Dynamic vs. Static:** Industry lines run at high speeds. If your Lab machine caps slower, the polymer has more time to "settle," which changes the final seal integrity.
+
+    -   industry capping machine is more rigid
+
+        -   May be a future solution as future works: make lab machine more rigid by removing user input
+
+-   Removal Torque p-value \>0.05
+
+    -   Null hypothesis cannot be rejected
+
+    -   Null Hypothesis: The mean of lab and industry is the same
+
+```{r}
+
+final_ttest_results <- bind_rows(
+  combined_data %>% 
+    group_by(Source) %>% 
+    mutate(Source = factor(Source, levels = c("Lab", "Industry"))) %>%
+    t.test(apa ~ Source, data = .) %>% 
+    tidy() %>% 
+    mutate(Test = "Application Angle"),
+  
+  combined_data %>% 
+    group_by(Source) %>% 
+    mutate(Source = factor(Source, levels = c("Lab", "Industry"))) %>%
+    t.test(removal_torque ~ Source, data = .) %>% 
+    tidy() %>% 
+    mutate(Test = "Removal Torque"),
+  
+  combined_data %>% 
+    group_by(Source) %>% 
+    mutate(Source = factor(Source, levels = c("Lab", "Industry"))) %>%
+    t.test(vent ~ Source, data = .) %>% 
+    tidy() %>% 
+    mutate(Test = "SST Vent Pressure")
+) %>% 
+  select(Test,
+         estimate,
+         estimate1,
+         estimate2,
+         p.value,
+         conf.low,
+         conf.high) %>% 
+  mutate(p.value = format.pval(p.value, digits = 3, eps = 0.001))
+
+
+final_ttest_table <- final_ttest_results %>%  
+  flextable() %>% 
+  set_header_labels(estimate = "Mean Difference",
+                    estimate1 =  "Group 1 Mean",
+                    estimate2 = "Group 2 Mean",
+                    p.value = "p-value",
+                    conf.low = "Conf. Low",
+                    conf.high = "Conf. High") %>% 
+  colformat_double(j = c("estimate", "estimate1", "estimate2",
+                         "conf.low", "conf.high"), digits = 2) %>% 
+  color(i = ~ p.value > 0.05, j = ~ p.value, color = "darkgreen") %>% 
+  bold(i = ~ p.value > 0.05, j = ~ p.value) %>% 
+  set_caption("Welch Two Sample t-test") %>% 
+  autofit()
+
+final_ttest_table
+
+master_table <- master_table %>% 
+  body_add_flextable(value = final_ttest_table)
+
+print(master_table, target = "../results/tables/pet_silicone/master_table.docx")
+
+```
+
+# Process Validation and Reliability
+
+## Capability Index ($C_{pk}$)
+
+## Process Summaries (The Raw Stats)
+
+These are found in the bottom-left corner of the `qcc` plot.
+
+-   **Number of Obs (**$n$): The total number of caps tested in this sample.
+
+-   **Center (**$\bar{X}$): Your sample mean. This is the "accuracy" of your machine—how close you actually got to your goal.
+
+-   **StdDev (**$\sigma$): The "precision" of your machine. A lower number means your machine is very repeatable; a higher number means it is "scattered."
+
+-   **Target:** The ideal midpoint you were aiming for (usually $\frac{LSL + USL}{2}$).
+
+## Potential Capability ($C_p$)
+
+This asks: **"Does the machine have the physical capability to do the job?"**
+
+-   **How it's calculated:** It compares the width of your Specification Limits to the width of your 6-sigma spread ($6 \times StdDev$).
+
+-   **Interpretation:**
+
+    -   $C_p > 1.33$: Excellent. The machine is precise enough.
+
+    -   $C_p < 1.00$: Fail. Even if perfectly centered, the machine is too "sloppy" to stay within specs.
+
+-   **The "Mechanical" Takeaway:** If $C_p$ is high but $C_{pk}$ is low, the machine is fine, but the **operator or settings** are off-target.
+
+## Directional Indices ($C_{pl}$ and $C_{pu}$)
+
+These look at the "danger zones" on the left and right sides of your distribution.
+
+-   $C_{pl}$ (Lower): Measures how much "room" you have between your mean and the **Lower Spec Limit**.
+
+-   $C_{pu}$ (Upper): Measures how much "room" you have between your mean and the **Upper Spec Limit**.
+
+-   **In your graph:** Your $C_{pl}$ (0.718) was much lower than your $C_{pu}$ (1.91), which tells you that you are drifting toward the "Too Loose" (LSL) side.
+
+## Actual Performance ($C_{pk}$)
+
+This is the most important number in your paper. It is defined as the **minimum** of $C_{pl}$ and $C_{pu}$.
+
+-   **The Logic:** A process is only as good as its closest "danger line." If you are 1 inch from falling off a cliff to the left, it doesn't matter that the cliff to the right is 5 miles away.
+
+-   **Interpretation:**
+
+    -   $C_{pk} \ge 1.33$: Validated and capable.
+
+    -   $0 < C_{pk} < 1.0$: Producing rejects (out-of-spec parts).
+
+    -   $C_{pk} < 0$: The mean of your process is actually *outside* the spec limits.
+
+```{r}
+#| label: "lab_pet-s_cpk_hist_apa"
+
+combined_data %>% 
+  filter(Source == "Lab") %>% 
+  drop_na(apa) %>% 
+  pull(apa) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(500, 525),
+                     print = FALSE)
+```
+
+```{r}
+#| label: "lab_pet-s_cpk_hist_removal"
+
+combined_data %>% 
+  filter(Source == "Lab") %>% 
+  drop_na(removal_torque) %>% 
+  pull(removal_torque) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(7, 15),
+                     print = FALSE)
+```
+
+```{r}
+#| label: "lab_pet-s_cpk_hist_vent"
+
+combined_data %>% 
+  filter(Source == "Lab") %>% 
+  drop_na(vent) %>% 
+  pull(vent) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(70, 130),
+                     target = 100,
+                     print = FALSE)
+```
+
+```{r}
+#| label: "industry_pet-s_cpk_hist_apa"
+
+combined_data %>% 
+  filter(Source == "Industry") %>% 
+  drop_na(apa) %>% 
+  pull(apa) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(500, 525),
+                     print = FALSE)
+```
+
+```{r}
+#| label: "industry_pet-s_cpk_hist_removal"
+
+combined_data %>% 
+  filter(Source == "Industry") %>% 
+  drop_na(removal_torque) %>% 
+  pull(removal_torque) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(7, 15),
+                     print = FALSE)
+```
+
+```{r}
+#| label: "industry_pet-s_cpk_hist_vent"
+
+combined_data %>% 
+  filter(Source == "Industry") %>% 
+  drop_na(vent) %>% 
+  pull(vent) %>% 
+  qcc(type = "xbar.one", plot = FALSE) %>% 
+  process.capability(spec.limits = c(70, 130),
+                     print = FALSE)
+```
+
+## Tolerance Intervals
+
+-   This should only be included with larger sample sizes
+
+-   the k-factor used in calculations is punishing for low samples sizes
+
+-   This could be future work
+
+```{r}
+#| label: "tolerance interval stats"
+
+final_tol_results <- bind_rows(
+  combined_data %>% 
+    filter(Source == "Lab") %>% 
+    drop_na(apa) %>% 
+    pull(apa) %>% 
+    normtol.int(alpha = 0.05,
+                P = 0.99,
+                side = 2) %>% 
+    mutate(Test = "Application Angle"),
+  
+    combined_data %>% 
+    filter(Source == "Lab") %>% 
+    drop_na(removal_torque) %>% 
+    pull(removal_torque) %>% 
+    normtol.int(alpha = 0.05,
+                P = 0.99,
+                side = 2) %>% 
+    mutate(Test = "Removal Torque"),
+  
+    combined_data %>% 
+    filter(Source == "Lab") %>% 
+    drop_na(vent) %>% 
+    pull(vent) %>% 
+    normtol.int(alpha = 0.05,
+                P = 0.99,
+                side = 2) %>% 
+    mutate(Test = "SST Vent Pressure")
+) %>% 
+  select(Test,
+         x.bar,
+         "2-sided.lower",
+         "2-sided.upper")
+
+final_tol_table <- final_tol_results %>%  
+  flextable() %>% 
+  set_header_labels(x.bar = "Mean",
+                    "2-sided.lower" = "Lower\nTolerance Bound",
+                    "2-sided.upper" = "Upper\nTolerance Bound") %>% 
+  align(align = "center", part = "header") %>% 
+  colformat_double(j = c("x.bar", 
+                         "2-sided.lower",
+                         "2-sided.upper"), digits = 2) %>% 
+  set_caption("Tolerance Interval Results") %>% 
+  autofit()
+
+master_table <- master_table %>% 
+  body_add_flextable(value = final_tol_table)
+
+print(master_table, target = "../results/tables/pet_silicone/master_table.docx")
+```
+
+## Descritive Statistics
+
+```{r}
+#| label: "descriptive statistics"
+
+stats_df <- combined_data %>% 
+  pivot_longer(
+    cols = c(apa, removal_torque, vent),
+    names_to = "Variable",
+    values_to = "Value"
+  ) %>% 
+  group_by(Source, Variable) %>% 
+  reframe(
+    as.data.frame(describe(Value))
+    ) %>% 
+  mutate(CV = ((sd/mean) * 100)) %>% 
+  select(
+    Source,
+    Variable,
+    n,
+    mean,
+    median,
+    min,
+    max,
+    range,
+    sd,
+    se,
+    CV
+  ) %>% 
+    arrange(Variable, Source) %>% 
+  mutate(Variable = case_match(Variable,
+    "apa" ~ "APA",
+    "removal_torque" ~ "Removal Torque",
+    "vent" ~ "Vent"))
+  
+
+stats_table <- stats_df %>% 
+  flextable() %>% 
+  colformat_double(j = c("mean", "median", "min", 
+                         "max", "range", "sd", "se", "CV"), digits = 2) %>% 
+  autofit()
+
+stats_table
+
+master_table <- master_table %>% 
+  body_add_flextable(value = stats_table)
+
+print(master_table, target = "../results/tables/pet_silicone/master_table.docx")
+```

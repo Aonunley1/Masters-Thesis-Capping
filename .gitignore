@@ -1,0 +1,6 @@
+# Ignore Quarto/R hidden files
+.quarto/
+.Rproj.user
+.Rhistory
+.RData
+data/

@@ -1,0 +1,565 @@
+---
+title: "pet_comparison"
+format: 
+  html:
+    fig-width: 8
+    fig-height: 6
+    out-width: 80%
+    fig-align: left
+    fig-format: png
+    dpi: 300
+    code-fold: true
+    code-summary: "Click to see the R Code"
+    fig-hold: true
+    results: hold
+knitr:
+  opts_chunk:
+    fig.path: "../results/figures/pet/"
+execute:
+  echo: TRUE
+  warning: false
+  message: false
+editor: visual
+editor_options: 
+  chunk_output_type: console
+---
+
+# Setup
+
+```{r}
+
+#| label: Loading Libraries
+#| code-fold: show
+#| echo: TRUE
+
+library(tidyverse)
+library(ggdist)
+library(readxl)
+library(scales)
+library(patchwork)
+library(effsize)
+library(pwr)
+library(ggthemes)
+library(flextable)
+library(janitor)
+library(broom)
+library(ggview)
+library(qcc)
+library(tolerance)
+library(psych)
+library(skimr)
+library(officer)
+
+set_theme(theme_bw(base_size = 20,
+                   base_family = "sans",
+                   base_line_size = 0.75,
+                   base_rect_size = 1)+
+            theme(plot.margin = margin(t = 10, 
+                                       r = 10, 
+                                       b = 10, 
+                                       l = 10, 
+                                       unit = "pt"),
+                  plot.title = element_text(face = "bold",
+                                            hjust = 0.5,
+                                            size = rel(1)),
+                  axis.title = element_text(face = "bold"),
+                  axis.text = element_text(color = "black"),
+                  axis.ticks = element_line(size = 0.75,
+                                            color = "black"),
+                  axis.ticks.length = unit(2, "mm"),
+                  panel.border = element_rect(color = "black",
+                                              linewidth = 0.5),
+                  # axis.line = element_line(color = "black"),
+                  legend.position = "right",
+                  legend.background = element_rect(color = "black",
+                                                   linewidth = 0.5)))
+
+set_flextable_defaults(
+  font.size = 12,
+  theme_fun = theme_vanilla,
+  padding = 5,
+  text.align = "center",
+  table.layout = "autofit"
+)
+```
+
+# Data Handling
+
+-   Lab results looked at AC7, B+2 mm, 20 in-lbs
+
+    -   This was decided due to the only dataset of AC7 that had collected removal torque
+
+```{r}
+
+bt5_lab_results <- read_excel(
+  "../data/AC6 prototype test data_2024.12.16_knurled cap chuck.xlsx",
+  sheet = "AC7 Testing 28.01.25",
+  na = c("")) %>% 
+  clean_names() %>% 
+  filter(chuck == "AC7",
+         torque_in_lbs == 20.1) %>% 
+  select(height_mm,
+         removal_torque)
+
+bt5_line_results <- read_excel(
+  "../data/RD25003_Capping Trial #3 Data_WGP_2025.02.10.xlsx",
+  sheet = "Onsite Data 02-10-2025",
+  na = c(""),
+  skip = 1
+) %>% clean_names() %>% 
+  filter(capping_run == "RD25003-019") %>% 
+  select(
+    seated_height_avg,
+    removal_torque
+  ) %>% 
+  mutate(across(c(seated_height_avg, removal_torque), as.numeric))
+
+# Ensure names are in the same order
+names(bt5_lab_results) <- names(bt5_line_results)
+
+head(bt5_lab_results)
+head(bt5_line_results)
+
+bt5_combined_results <- bind_rows(
+  bt5_lab_results %>% mutate(data_source = "Lab"),
+  bt5_line_results %>% mutate(data_source = "Industry")
+) %>% 
+  select(data_source, everything())
+  
+view(bt5_combined_results)
+```
+
+# BT5
+
+## Box Plots
+
+```{r}
+
+p2_stats <- bind_rows(
+
+  bt5_combined_results %>% 
+    filter(data_source == "Industry") %>% 
+    skim() %>% 
+    yank("numeric") %>% 
+    mutate(data_source = "Industry"),
+  
+  bt5_combined_results %>% 
+    filter(data_source == "Lab") %>% 
+    skim() %>% 
+    yank("numeric") %>% 
+    mutate(data_source = "Lab")
+) %>% 
+  select(data_source, everything(),
+         -n_missing,
+         -complete_rate,
+         -hist) %>% 
+  arrange(skim_variable, data_source) %>% 
+  mutate(across(where(is.numeric), \(x) round(x, 2)))
+
+p2_stats
+```
+
+```{r}
+#| label: "inital industry vs lab_box plot_removal torque_pet"
+
+
+bt5_combined_results %>% 
+  group_by(data_source) %>% 
+  ggplot(aes(x = data_source, 
+             y = removal_torque,
+             fill = data_source))+ 
+  geom_boxplot(alpha = 0.5)+
+  coord_cartesian(ylim = c(5,35))+
+  scale_y_continuous(breaks = seq(5,35, 5))+
+  labs(x = NULL,
+       y = "Removal Torque [in-lbs]")+
+  scale_fill_colorblind()+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.position = "none")
+```
+
+```{r}
+#| label: "inital industry vs lab_box plot_seated height_pet"
+
+bt5_combined_results %>% 
+  group_by(data_source) %>% 
+  ggplot(aes(x = data_source, 
+             y = seated_height_avg,
+             fill = data_source))+ 
+  geom_boxplot(alpha = 0.5)+
+  coord_cartesian(ylim = c(17.5,19))+
+  scale_y_continuous(breaks = seq(17.5,19, 0.2))+
+  labs(x = NULL,
+       y = "Seated Height Average [mm]")+
+  scale_fill_colorblind()+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.position = "none")
+```
+
+## Histograms
+
+```{r}
+#| label: "inital industry vs lab_hist_removal torque_pet"
+
+bt5_combined_results %>% 
+  ggplot(aes(x = removal_torque,
+             y = after_stat(density)))+
+  geom_histogram(aes(fill = data_source),
+                 alpha = 0.5,
+                 color = "black",
+                 position = "identity",
+                 binwidth = 1)+
+  geom_density(aes(color = data_source),
+               linewidth = 1)+
+  coord_cartesian(xlim = c(5,35))+
+  scale_x_continuous(breaks = seq(5,35, 5))+
+  labs(x = "Removal Torque [in-lbs]",
+       y = "Probability Density",
+       color = "Data Source",
+       fill = "Data Source")+
+  scale_fill_colorblind()+
+  scale_color_colorblind()+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.position = c(0.85, 0.85),
+        legend.key.spacing.y = unit(3, "mm"))+
+  guides(fill = guide_legend(
+    override.aes = list(
+      alpha = 0.25,
+      linewidth = 0.75
+    )
+  ))
+```
+
+```{r}
+#| label: "inital industry vs lab_hist_seated height_pet"
+
+bt5_combined_results %>% 
+  ggplot(aes(x = seated_height_avg,
+             y = after_stat(density)))+
+  geom_histogram(aes(fill = data_source),
+                 alpha = 0.5,
+                 color = "black",
+                 position = "identity",
+                 binwidth = 0.05)+
+  geom_density(aes(color = data_source),
+               linewidth = 1,
+               adjust = 1.5)+
+  coord_cartesian(xlim = c(17.5,19))+
+  scale_x_continuous(breaks = seq(17.5,19, 0.25))+
+  labs(x = "Seated Height [mm]",
+       y = "Probability Density",
+       color = "Data Source",
+       fill = "Data Source")+
+  scale_fill_colorblind()+
+  scale_color_colorblind()+
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank(),
+        legend.position = c(0.85, 0.85),
+        legend.key.spacing.y = unit(3, "mm"))+
+  guides(fill = guide_legend(
+    override.aes = list(
+      alpha = 0.25,
+      linewidth = 0.75
+    )
+  ))
+
+```
+
+## Rain Plot
+
+```{r}
+#| label: "inital industry vs lab_rainplot_pet"
+# color <- thematic::okabe_ito(2)
+# windows(8,6)
+
+bt5_combined_results %>% 
+  ggplot(aes(x = seated_height_avg, y = data_source, fill = data_source))+
+  geom_boxplot(width = 0.15,
+               alpha = 0.5)+
+  geom_dots(side = "bottom",
+            position = position_nudge(y = -0.1),
+            alpha = 0.5,
+            height = 0.75)+
+  stat_slab(position = position_nudge(y = 0.1),
+            alpha = 0.5,
+            height = 1)+
+  labs(x = "Seated Height [mm]",
+       y = NULL)+
+  coord_cartesian(xlim = c(17.5, 19))+
+  scale_x_continuous(breaks = seq(17.5, 19, 0.25))+
+  scale_fill_colorblind()+
+  # scale_fill_manual(values = color)+
+  theme(legend.position = "none",
+        panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_blank())
+
+```
+
+## Q-Q Plot
+
+-   only continue with a QQ plot if the means are similar to begin with. This provides statisitcal validation for running a ttest, but if the means are obviously dissimilar, than there is no point
+
+```{r}
+#| label: "inital industry vs lab_qq_seated height_pet"
+
+bt5_combined_results %>% 
+  ggplot(aes(color = data_source, 
+             sample = seated_height_avg))+
+  geom_qq(aes(fill = data_source),
+          size = 4,
+          shape = 21,
+          alpha = 0.75,
+          color = "black")+
+  geom_qq_line()+
+  # coord_cartesian(ylim = c(400, 600))+
+  # scale_y_continuous(breaks = seq(400, 600, 25))+
+  labs(y = "Sample Quantiles",
+       x = "Theoretical Quantiles",
+       title = "Seated Height [mm]")+
+  scale_color_colorblind()+
+  scale_fill_colorblind()+
+  theme(legend.position = c(0.15, 0.85),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank())
+```
+
+```{r}
+
+bt5_combined_results %>% 
+  ggplot(aes(color = data_source, 
+             sample = removal_torque))+
+  geom_qq(aes(fill = data_source),
+          size = 4,
+          shape = 21,
+          alpha = 0.75,
+          color = "black")+
+  geom_qq_line()+
+  # coord_cartesian(ylim = c(400, 600))+
+  # scale_y_continuous(breaks = seq(400, 600, 25))+
+  labs(y = "Sample Quantiles",
+       x = "Theoretical Quantiles",
+       title = "Removal Torque [in-lbs]")+
+  scale_color_colorblind()+
+  scale_fill_colorblind()+
+  theme(legend.position = c(0.15, 0.85),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank())
+```
+
+## Normality Test
+
+-   p \> 0.05 means that I can run a ttest
+
+```{r}
+
+final_shapiro_df <- bt5_combined_results %>% 
+    group_by(data_source) %>% 
+    summarise(W_statistic = shapiro.test(seated_height_avg)$statistic,
+              p_value = shapiro.test(seated_height_avg)$p.value) %>% 
+  select(data_source, W_statistic, p_value)
+
+final_shapiro_table <- final_shapiro_df %>%
+  flextable() %>%
+  colformat_double(j = "W_statistic", digits = 3) %>%
+  colformat_double(j = "p_value", digits = 4) %>%
+  color(i = ~ p_value < 0.05, j = ~ p_value, color = "red") %>%
+  bold(i = ~ p_value < 0.05, j = ~ p_value) %>%
+  set_caption("Shapiro-Wilk Normality Test Results - Seated Height")
+
+final_shapiro_table
+
+master_table <- read_docx()
+
+master_table <- master_table %>% 
+  body_add_flextable(value = final_shapiro_table)
+```
+
+```{r}
+
+final_shapiro_df_removal <- bt5_combined_results %>% 
+    group_by(data_source) %>% 
+    summarise(W_statistic = shapiro.test(removal_torque)$statistic,
+              p_value = shapiro.test(removal_torque)$p.value) %>% 
+  select(data_source, W_statistic, p_value)
+
+final_shapiro_table_removal <- final_shapiro_df_removal %>%
+  flextable() %>%
+  colformat_double(j = "W_statistic", digits = 3) %>%
+  colformat_double(j = "p_value", digits = 4) %>%
+  color(i = ~ p_value < 0.05, j = ~ p_value, color = "red") %>%
+  bold(i = ~ p_value < 0.05, j = ~ p_value) %>%
+  set_caption("Shapiro-Wilk Normality Test Results - Removal")
+
+final_shapiro_table_removal
+
+master_table <- master_table %>% 
+  body_add_flextable(value = final_shapiro_table_removal)
+```
+
+## T-Tests
+
+-   p \< 0.05 means I can reject the null hypothesis
+
+-   null hypothesis: mean of PET for Industry and Lab is the same
+
+```{r}
+
+ttest_pet_df <- bt5_combined_results %>% 
+  t.test(seated_height_avg ~ data_source, data = .) %>% 
+  tidy() %>% 
+  select(
+    estimate,
+    estimate1,
+    estimate2,
+    p.value,
+    conf.low,
+    conf.high
+  )
+
+ttest_pet_table <- ttest_pet_df %>% 
+  flextable() %>% 
+  set_formatter(
+    p.value = \(x) format(x, scientific = TRUE, digits = 3)
+  ) %>% 
+  colformat_double(j = ~estimate + estimate1 + estimate2 + conf.high + conf.low, digits = 2) %>% 
+  set_caption("T-Test Results for seated height with PET caps between lab and industry") %>% 
+  set_header_labels(
+    estimate = "Mean\nDifference",
+    estimate1 = "Industry\nMean",
+    estimate2 = "Lab Mean",
+    p.value = "p-value",
+    conf.low = "Conf. Low",
+    conf.high = "Conf. High"
+  ) %>% 
+  align(align = "center", part = "header") %>% 
+  autofit()
+
+ttest_pet_table
+
+master_table <- master_table %>% 
+  body_add_flextable(value = ttest_pet_table)
+```
+
+## Capability
+
+-   Not able to use capability for seated height as this is dependent on geometry of the preform used
+
+-   Not useful for removal torque due to already being at the max range of acceptable torque (7-15)
+
+    -   min/max = 9.40-14.80
+
+```{r}
+#| label: "lab_pet_cpk_hist_removal"
+
+bt5_combined_results %>%
+  filter(data_source == "Lab") %>%
+  drop_na(removal_torque) %>%
+  pull(removal_torque) %>%
+  qcc(type = "xbar.one", plot = FALSE) %>%
+  process.capability(spec.limits = c(7, 15),
+                     print = FALSE)
+```
+
+```{r}
+#| label: "industry_pet_cpk_hist_removal"
+
+bt5_combined_results %>%
+  filter(data_source == "Industry") %>%
+  drop_na(removal_torque) %>%
+  pull(removal_torque) %>%
+  qcc(type = "xbar.one", plot = FALSE) %>%
+  process.capability(spec.limits = c(7, 15),
+                     print = FALSE)
+
+```
+
+-   no Cpk for seated as USL and LSL is too dependent on geometry.
+
+```{r}
+# 
+# #| label: "lab_pet_cpk_hist_seated"
+# 
+# bt5_combined_results %>%
+#   filter(data_source == "Lab") %>%
+#   drop_na(seated_height_avg) %>%
+#   pull(seated_height_avg) %>%
+#   qcc(type = "xbar.one", plot = FALSE) %>%
+#   process.capability(spec.limits = c(7, 15),
+#                      print = FALSE)
+```
+
+```{r}
+# 
+# #| label: "industry_pet_cpk_hist_seated"
+# 
+# bt5_combined_results %>%
+#   filter(data_source == "Industry") %>%
+#   drop_na(seated_height_avg) %>%
+#   pull(seated_height_avg) %>%
+#   qcc(type = "xbar.one", plot = FALSE) %>%
+#   process.capability(spec.limits = c(7, 15),
+#                      print = FALSE)
+```
+
+## Descriptive Statistics
+
+```{r}
+
+# stats_df <- bt5_combined_results %>% 
+#   skim() %>% 
+#   yank("numeric")
+
+
+
+stats_df <- bind_rows(
+
+  bt5_combined_results %>% 
+    filter(data_source == "Lab") %>% 
+    select(-data_source) %>% 
+    describe() %>% 
+    as.data.frame() %>% 
+    mutate(data_source = "Lab"),
+  
+  bt5_combined_results %>% 
+    filter(data_source == "Industry") %>% 
+    select(-data_source) %>% 
+    describe() %>% 
+    as.data.frame() %>% 
+    mutate(data_source = "Industry")
+) %>%  select(
+  data_source,
+  n,
+  mean,
+  median,
+  min,
+  max,
+  range,
+  sd,
+  se
+) %>% 
+  rownames_to_column(var = "measurement") %>% 
+  mutate(measurement = gsub("\\.\\.\\.\\d+", "", measurement)) %>% 
+  mutate(measurement = case_match(measurement,
+                                  "seated_height_avg" ~ "Seated Height",
+                                  "removal_torque" ~ "Removal Torque")) %>% 
+  arrange(measurement, data_source)
+  
+
+stats_df <- stats_df %>% 
+  flextable() %>% 
+  colformat_double(j = c("mean", "median", "min", "max", "range", "sd", "se"), 
+                   digits = 2) %>% 
+  autofit()
+
+stats_df
+
+
+master_table <- master_table %>% 
+  body_add_flextable(value = stats_df) %>% 
+  body_add_break()
+
+print(master_table, target = "../results/tables/pet/master_table_pet.docx")
+```
